@@ -314,7 +314,7 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
             "security": "tls",
             "tlsSettings": {
                 "serverName": cfg.node.fqdn,
-                "alpn": ["h2", "http/1.1"],
+                "alpn": ["http/1.1"],
                 "minVersion": "1.2",
                 "certificates": [
                     {
