@@ -21,9 +21,10 @@ from betternode import apply, cli
 from betternode.models import PlanStep
 step = PlanStep('test','test','test')
 for operation in ('ensure_locale_and_inputrc ensure_base_packages ensure_docker apply_sysctl '
-                  'apply_network_policy apply_firewall ensure_http01_certificate apply_remnanode '
+                  'apply_network_policy apply_firewall ensure_http01_certificate apply_warp apply_remnanode '
                   '_install_systemd_units').split():
     setattr(apply, operation, Mock(return_value=step))
+apply.ensure_ech_keypair = Mock(return_value=(step, None))
 apply.detect_default_interface = Mock(return_value='eth0')
 apply.apply_ssh_hardening = apply.apply_fallback_and_nginx = Mock(return_value=[step])
 apply.reconcile_kernel = Mock(return_value=SimpleNamespace(step=step, warning=None, reboot_required=False))
@@ -48,7 +49,7 @@ class ProgressTests(unittest.TestCase):
 
     def test_apply_and_json(self):
         steps = ("interface locale packages docker sysctl kernel ssh network firewall nginx "
-                 "certificate warp remnanode services revision youtube").split()
+                 "certificate ech warp remnanode services revision youtube").split()
         result = self.cli("--progress")
         self.assertTrue(result["ok"])
         self.assertEqual(self.events, [(name, status) for name in steps for status in

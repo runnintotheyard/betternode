@@ -22,6 +22,7 @@ from betternode.shell import CommandRunner
 from betternode.ssh import apply_ssh_hardening
 from betternode.state import StateStore, atomic_write_text
 from betternode.system import apply_sysctl, ensure_base_packages, ensure_docker, ensure_locale_and_inputrc, reconcile_kernel
+from betternode.ech import ensure_ech_keypair
 from betternode.progress import Progress, phase
 from betternode.remnawave_sync import render_sync_profile_systemd_units
 from betternode.warp import apply_warp
@@ -137,6 +138,8 @@ def apply_config(
         if cfg.node.fqdn:
             steps.extend(apply_fallback_and_nginx(cfg, runner, dry_run=True))
             steps.append(ensure_http01_certificate(cfg, runner, dry_run=True))
+            ech_step, _ = ensure_ech_keypair(cfg, runner, dry_run=True)
+            steps.append(ech_step)
         steps.append(apply_warp(cfg, runner, dry_run=True))
         steps.append(apply_remnanode(cfg, runner, dry_run=True))
         steps.append(_install_systemd_units(cfg, runner, dry_run=True))
@@ -195,6 +198,9 @@ def apply_config(
                     steps.extend(apply_fallback_and_nginx(cfg, runner, dry_run=False))
                 with phase(progress, "certificate"):
                     steps.append(ensure_http01_certificate(cfg, runner, dry_run=False))
+                with phase(progress, "ech", optional=True):
+                    ech_step, _ = ensure_ech_keypair(cfg, runner, dry_run=False)
+                    steps.append(ech_step)
             with phase(progress, "warp", optional=True):
                 steps.append(apply_warp(cfg, runner, dry_run=False))
             with phase(progress, "remnanode"):

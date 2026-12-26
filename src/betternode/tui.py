@@ -347,17 +347,28 @@ def run_interactive_wizard(
         atomic_write_text(token_file, api_token + "\n", mode=0o600)
     atomic_write_text(config_path, toml_text, mode=0o600)
 
-    if panel_client is not None:
-        print(f"\n{CYAN}[Remnawave]{RESET} Регистрация ноды, профиля и SECRET_KEY...")
-        prov = provision_or_adopt_node(cfg, state, node_name=node_name, adopt=adopt_existing, client=panel_client)
-        print(f"  {GREEN}✓ Готово ({prov['mode']}): node={prov['node_uuid']} profile={prov['profile_uuid']}{RESET}")
-    elif not Path(cfg.remnanode.secret_key_file).is_file():
+    # Fetch SECRET_KEY before apply_config() so RemnaNode can start during apply;
+    # run provision_or_adopt_node() AFTER apply_config() so ECH keypair is already generated!
+    secret_path = Path(cfg.remnanode.secret_key_file)
+    if panel_client is not None and not secret_path.is_file():
+        print(f"\n{CYAN}[Remnawave]{RESET} Получение SECRET_KEY...")
+        sk = panel_client.get_secret_key()
+        secret_path.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(secret_path, f"SECRET_KEY={sk}\n", mode=0o600)
+    elif panel_client is None and not secret_path.is_file():
         sk = _ask("Вставьте SECRET_KEY из панели Remnawave для /opt/remnanode/.env", "", secret=True)
         if sk:
-            atomic_write_text(Path(cfg.remnanode.secret_key_file), f"SECRET_KEY={sk}\n", mode=0o600)
+            secret_path.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(secret_path, f"SECRET_KEY={sk}\n", mode=0o600)
 
-    print(f"\n{CYAN}[Apply]{RESET} Применение конфигурации...")
+    print(f"\n{CYAN}[Apply]{RESET} Применение конфигурации (Docker, TLS, ECH, WARP, RemnaNode)...")
     res = apply_config(cfg, cmd_runner, state, plan_only=False)
+
+    if res.ok and panel_client is not None:
+        print(f"\n{CYAN}[Remnawave]{RESET} Регистрация ноды и канонического профиля (с ECH + finalmask)...")
+        prov = provision_or_adopt_node(cfg, state, node_name=node_name, adopt=adopt_existing, client=panel_client)
+        print(f"  {GREEN}✓ Готово ({prov['mode']}): node={prov['node_uuid']} profile={prov['profile_uuid']}{RESET}")
+
     if res.ok:
         _box(
             "✓ Нода готова!",

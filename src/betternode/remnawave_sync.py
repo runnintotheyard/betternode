@@ -19,6 +19,7 @@ import urllib.error
 import urllib.request
 
 from betternode.config import NodeConfig
+from betternode.ech import EchKeypair, load_ech_keypair
 from betternode.models import BetterNodeError
 from betternode.reddit_routing import build_reddit_service_override, inspect_reddit_routing
 from betternode.routing_compiler import (
@@ -258,15 +259,57 @@ def build_active_overrides(
     return tuple(overrides), skipped
 
 
-def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, Any]:
-    """Generate a clean, validated Xray Config Profile JSON ready for vanilla Remnawave.
+# Canonical v1.6.17 Tier-1 security BLOCK lists (exact match to production)
+CANONICAL_PRIVATE_BOGON_CIDRS: tuple[str, ...] = (
+    "geoip:private",
+    "100.64.0.0/10",
+    "169.254.0.0/16",
+    "224.0.0.0/4",
+    "::1/128",
+    "fc00::/7",
+    "fe80::/10",
+    "ff00::/8",
+)
+CANONICAL_DANGEROUS_TCP_PORTS: str = (
+    "22,23,25,135,137-139,445,1433,2323,3306,3389,5432,5900-5905,6379,9200,11211,27017"
+)
+CANONICAL_DANGEROUS_UDP_PORTS: str = (
+    "17,19,123,135,137-139,161,389,1900,3389,3702,11211"
+)
+CANONICAL_FINALMASK: dict[str, Any] = {
+    "tcp": [
+        {
+            "type": "fragment",
+            "settings": {
+                "delay": "0",
+                "length": "17-21",
+                "packets": "tlshello",
+                "maxSplit": "10",
+            },
+        }
+    ]
+}
 
-    Includes WARP SOCKS5 outbound by default when cfg.warp.enabled is True.
-    Never attaches sendThrough to public IP when cfg.network.nat_mode is True (1:1 NAT safety).
+
+def export_standalone_profile(
+    cfg: NodeConfig,
+    state: StateStore,
+    *,
+    ech_keypair: EchKeypair | None = None,
+) -> dict[str, Any]:
+    """Generate a canonical v1.6.17-grade Xray Config Profile JSON ready for vanilla Remnawave.
+
+    Includes:
+    - VLESS raw + TLS 1.3 + ALPN ["h2", "http/1.1"] + finalmask (tlshello fragment 17-21)
+    - Single Unix-socket fallback (/run/betternode-fallback/nginx.sock, xver: 2)
+    - ECH (echConfigList + echServerKeys) when available for cfg.node.fqdn
+    - Full Tier-1 security BLOCK (8 bogon CIDRs, 18 TCP ports, 12 UDP ports, bittorrent)
+    - WARP SOCKS5 outbound by default, fwmark policy routing on CLIENT-DIRECT (skipped in 1:1 NAT)
     """
     egress_v4 = cfg.addresses_for_role("general-egress", family=4)
     egress_v6 = cfg.addresses_for_role("general-egress", family=6) if cfg.network.ipv6.egress == "enabled" else []
     inbound_tag = f"VLESS-{cfg.node.id.upper()}"
+    egress_mark = int(cfg.network.fwmarks.get("general", 1296454481))
 
     outbounds: list[dict[str, Any]] = [
         {"tag": "DIRECT", "protocol": "freedom"},
@@ -284,13 +327,17 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
     outbounds.append({"tag": "BLOCK", "protocol": "blackhole"})
 
     client_direct: dict[str, Any] = {"tag": "CLIENT-DIRECT", "protocol": "freedom"}
-    if egress_v4 and not cfg.network.nat_mode:
-        client_direct["sendThrough"] = egress_v4[0].ip
+    if not cfg.network.nat_mode:
+        if egress_v4:
+            client_direct["sendThrough"] = egress_v4[0].ip
+        client_direct["streamSettings"] = {"sockopt": {"mark": egress_mark}}
     outbounds.append(client_direct)
 
     rules: list[dict[str, Any]] = [
-        {"type": "field", "ip": ["geoip:private"], "outboundTag": "BLOCK"},
-        {"type": "field", "protocol": ["bittorrent"], "outboundTag": "BLOCK"},
+        {"type": "field", "inboundTag": [inbound_tag], "ip": list(CANONICAL_PRIVATE_BOGON_CIDRS), "outboundTag": "BLOCK"},
+        {"type": "field", "inboundTag": [inbound_tag], "network": "tcp", "port": CANONICAL_DANGEROUS_TCP_PORTS, "outboundTag": "BLOCK"},
+        {"type": "field", "inboundTag": [inbound_tag], "network": "udp", "port": CANONICAL_DANGEROUS_UDP_PORTS, "outboundTag": "BLOCK"},
+        {"type": "field", "inboundTag": [inbound_tag], "protocol": ["bittorrent"], "outboundTag": "BLOCK"},
     ]
     if egress_v6 and not cfg.network.nat_mode:
         outbounds.append(
@@ -299,6 +346,7 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
                 "protocol": "freedom",
                 "sendThrough": egress_v6[0].ip,
                 "settings": {"domainStrategy": "UseIPv6"},
+                "streamSettings": {"sockopt": {"mark": egress_mark}},
             }
         )
         rules.append({"type": "field", "inboundTag": [inbound_tag], "ip": ["::/0"], "outboundTag": "CLIENT-DIRECT-V6"})
@@ -307,40 +355,51 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
     inbound_settings: dict[str, Any] = {"clients": [], "decryption": "none"}
     if cfg.node.fqdn:
         inbound_settings["fallbacks"] = [
-            {"alpn": "h2", "dest": "/run/betternode-fallback/nginx-h2.sock", "xver": 2},
             {"dest": "/run/betternode-fallback/nginx.sock", "xver": 2},
         ]
+        tls_settings: dict[str, Any] = {
+            "serverName": cfg.node.fqdn,
+            "alpn": ["h2", "http/1.1"],
+            "minVersion": "1.3",
+            "maxVersion": "1.3",
+            "rejectUnknownSni": False,
+            "certificates": [
+                {
+                    "usage": "encipherment",
+                    "oneTimeLoading": False,
+                    "certificateFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/fullchain.pem",
+                    "keyFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/privkey.pem",
+                }
+            ],
+        }
+        ech = ech_keypair or load_ech_keypair(cfg.node.fqdn)
+        if ech is not None:
+            tls_settings["echConfigList"] = ech.config_list
+            tls_settings["echServerKeys"] = ech.server_keys
         stream_settings: dict[str, Any] = {
             "network": "raw",
             "security": "tls",
+            "finalmask": deepcopy(CANONICAL_FINALMASK),
             "rawSettings": {
                 "header": {"type": "none"},
                 "acceptProxyProtocol": False,
             },
-            "tlsSettings": {
-                "serverName": cfg.node.fqdn,
-                "alpn": ["h2", "http/1.1"],
-                "minVersion": "1.3",
-                "maxVersion": "1.3",
-                "rejectUnknownSni": False,
-                "certificates": [
-                    {
-                        "usage": "encipherment",
-                        "oneTimeLoading": False,
-                        "certificateFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/fullchain.pem",
-                        "keyFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/privkey.pem",
-                    }
-                ],
-            },
+            "tlsSettings": tls_settings,
         }
     else:
-        stream_settings = {"network": "raw", "security": "none"}
+        stream_settings = {
+            "network": "raw",
+            "security": "none",
+            "finalmask": deepcopy(CANONICAL_FINALMASK),
+        }
 
+    listen_addr = "::" if cfg.network.ipv6.ingress == "enabled" else "0.0.0.0"
     base_config: dict[str, Any] = {
         "log": {"loglevel": "none"},
         "inbounds": [
             {
                 "tag": inbound_tag,
+                "listen": listen_addr,
                 "port": 443,
                 "protocol": "vless",
                 "settings": inbound_settings,
@@ -618,9 +677,10 @@ def cloudflare_upsert_dns(
     *,
     ipv4: str | None = None,
     ipv6: str | None = None,
+    ech_config_list: str | None = None,
     proxied: bool = False,
 ) -> dict[str, Any]:
-    """Create or update A (and optional AAAA) DNS records in Cloudflare (DNS-only by default)."""
+    """Create or update A, optional AAAA, and optional HTTPS (ECH) DNS records in Cloudflare."""
     headers = {
         "Authorization": f"Bearer {cf_token.strip()}",
         "Content-Type": "application/json",
@@ -649,4 +709,19 @@ def cloudflare_upsert_dns(
         else:
             _cf("POST", base, payload)
         updated.append(f"{rtype}:{content}")
+
+    if ech_config_list:
+        existing_https = _cf("GET", f"{base}?type=HTTPS&name={fqdn}").get("result") or []
+        https_payload = {
+            "type": "HTTPS",
+            "name": fqdn,
+            "ttl": 120,
+            "data": {"priority": 1, "target": ".", "value": f'ech="{ech_config_list}"'},
+        }
+        if existing_https:
+            _cf("PUT", f"{base}/{existing_https[0]['id']}", https_payload)
+        else:
+            _cf("POST", base, https_payload)
+        updated.append("HTTPS:ech")
+
     return {"ok": True, "fqdn": fqdn, "records": updated}

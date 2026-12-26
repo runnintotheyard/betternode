@@ -327,6 +327,69 @@ class TestBetterNodeEdgeCases(unittest.TestCase):
         self.assertEqual(prov["mode"], "created")
         self.assertEqual(panel.created_nodes[0]["address"], "198.51.100.88")
 
+    def test_ech_generation_and_canonical_v1617_profile_invariants(self) -> None:
+        from betternode.ech import ensure_ech_keypair, parse_xray_ech_output
+        from betternode.shell import CommandResult
+
+        sample_stdout = (
+            "ECH config list: \n"
+            "AGj+DQBkAAAgTestConfigListBase64==\n"
+            "ECH server keys: \n"
+            "ACB8tDJCwBkTestServerKeysBase64==\n"
+        )
+        cl, sk = parse_xray_ech_output(sample_stdout)
+        self.assertEqual(cl, "AGj+DQBkAAAgTestConfigListBase64==")
+        self.assertEqual(sk, "ACB8tDJCwBkTestServerKeysBase64==")
+
+        class StubEchRunner:
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def run(self, argv, *, check=False, timeout=30.0, input_text=None, env=None):
+                self.calls += 1
+                return CommandResult(list(argv), 0, sample_stdout, "")
+
+        cfg = NodeConfig(
+            schema_version=1,
+            node=NodeIdentity(id="nl-1", fqdn="nl1.example.com", country="NL"),
+            ssh=SshConfig(disable_password_auth=False),
+            network=NetworkConfig(
+                addresses=(AddressRole(id="eg", ip="198.51.100.10", family=4, roles=("ingress", "general-egress")),),
+            ),
+        )
+        ech_root = self.tmp / "ech"
+        runner = StubEchRunner()
+        step1, pair1 = ensure_ech_keypair(cfg, runner, ech_root=ech_root)
+        self.assertTrue(step1.changed)
+        self.assertIsNotNone(pair1)
+        assert pair1 is not None
+        self.assertEqual(runner.calls, 1)
+
+        # Second call reuses persisted ECH keypair (no docker run)
+        step2, pair2 = ensure_ech_keypair(cfg, runner, ech_root=ech_root)
+        self.assertFalse(step2.changed)
+        self.assertEqual(runner.calls, 1)
+        assert pair2 is not None
+
+        # Canonical v1.6.17 profile checks: ECH, finalmask, single nginx.sock xver=2, 4 Tier-1 BLOCK rules, sockopt.mark
+        prof = export_standalone_profile(cfg, self.state, ech_keypair=pair2)
+        inb = prof["inbounds"][0]
+        self.assertEqual(inb["settings"]["fallbacks"], [{"dest": "/run/betternode-fallback/nginx.sock", "xver": 2}])
+        self.assertEqual(inb["streamSettings"]["network"], "raw")
+        self.assertEqual(inb["streamSettings"]["finalmask"]["tcp"][0]["type"], "fragment")
+        tls = inb["streamSettings"]["tlsSettings"]
+        self.assertEqual(tls["alpn"], ["h2", "http/1.1"])
+        self.assertEqual(tls["minVersion"], "1.3")
+        self.assertEqual(tls["echConfigList"], "AGj+DQBkAAAgTestConfigListBase64==")
+        self.assertEqual(tls["echServerKeys"], "ACB8tDJCwBkTestServerKeysBase64==")
+
+        cd = next(ob for ob in prof["outbounds"] if ob["tag"] == "CLIENT-DIRECT")
+        self.assertEqual(cd["streamSettings"]["sockopt"]["mark"], 1296454481)
+
+        block_rules = [r for r in prof["routing"]["rules"] if r.get("outboundTag") == "BLOCK"]
+        self.assertEqual(len(block_rules), 4)
+        self.assertEqual(len(block_rules[0]["ip"]), 8)
+
 
 if __name__ == "__main__":
     unittest.main()

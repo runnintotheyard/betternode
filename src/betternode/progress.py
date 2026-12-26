@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from typing import Callable, Sequence
 
 Progress = Callable[[str, str], None]
-STEPS = frozenset("interface locale packages docker sysctl kernel ssh network firewall nginx certificate warp remnanode services revision youtube unpack checksums version configure activate".split())
+STEPS = frozenset("interface locale packages docker sysctl kernel ssh network firewall nginx certificate ech warp remnanode services revision youtube unpack checksums version configure activate".split())
 STATES = frozenset(("running", "ok", "warning", "failed"))
 
 

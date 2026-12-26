@@ -169,7 +169,7 @@ class TestNetworkFirewallFallback(unittest.TestCase):
         self.assertIn("/.well-known/acme-challenge/", nginx)
         self.assertIn("listen 127.0.0.1:18080;", nginx)
         self.assertIn("listen unix:/run/betternode-fallback/nginx.sock proxy_protocol;", nginx)
-        self.assertIn("listen unix:/run/betternode-fallback/nginx-h2.sock proxy_protocol;", nginx)
+        self.assertIn("http2 on;", nginx)
         self.assertIn("fallback-metrics.log", nginx)
         self.assertIn("listen 9443 ssl;", nginx)
         self.assertIn("ssl_protocols TLSv1.3;", nginx)

@@ -369,11 +369,23 @@ def mtls_certs_present(cfg: NodeConfig) -> bool:
     )
 
 
+def _nginx_supports_http2_directive(runner: CommandRunner) -> bool:
+    """Return True if installed nginx is >= 1.25.1 (supports standalone `http2 on;` directive)."""
+    res = runner.run(["nginx", "-v"], check=False, timeout=5)
+    raw = (res.stderr or "") + (res.stdout or "")
+    m = re.search(r"nginx/(\d+)\.(\d+)\.(\d+)", raw)
+    if not m:
+        return True
+    ver = (int(m.group(1)), int(m.group(2)), int(m.group(3)))
+    return ver >= (1, 25, 1)
+
+
 def render_nginx_config(
     cfg: NodeConfig,
     *,
     site_root: Path = FALLBACK_ROOT,
     include_mtls: bool | None = None,
+    enable_http2_directive: bool = True,
 ) -> str:
     """Render clean nginx config: HTTP-01 ACME :80, static fallback, dedicated Xray fallback metrics listener, and mTLS Core API."""
     fb_host = cfg.fallback.listen_host
@@ -417,25 +429,10 @@ def render_nginx_config(
             "    }",
             "}",
             "",
-            "# Xray fallback Unix socket listeners (HTTP/1.1 + HTTP/2 with PROXY protocol v2)",
+            "# Xray fallback Unix socket listener (HTTP/1.1 + HTTP/2 on a single socket with PROXY protocol v2)",
             "server {",
             "    listen unix:/run/betternode-fallback/nginx.sock proxy_protocol;",
-            "    server_name _;",
-            "    server_tokens off;",
-            "    set_real_ip_from unix:;",
-            "    real_ip_header proxy_protocol;",
-            f"    root {site_root};",
-            "    index index.html;",
-            "    error_page 404 /404.html;",
-            f"    access_log {FALLBACK_METRICS_LOG} fs_fallback_metric;",
-            "    location / {",
-            "        try_files $uri $uri/ =404;",
-            "    }",
-            "}",
-            "",
-            "server {",
-            "    listen unix:/run/betternode-fallback/nginx-h2.sock proxy_protocol;",
-            "    http2 on;",
+            *(["    http2 on;"] if enable_http2_directive else []),
             "    server_name _;",
             "    server_tokens off;",
             "    set_real_ip_from unix:;",
@@ -517,7 +514,13 @@ def apply_fallback_and_nginx(
         for name, content in files.items()
     )
     include_mtls = cfg.agent.enabled and mtls_certs_present(cfg)
-    nginx_text = render_nginx_config(cfg, site_root=site_root, include_mtls=include_mtls)
+    http2_supported = True if dry_run else _nginx_supports_http2_directive(runner)
+    nginx_text = render_nginx_config(
+        cfg,
+        site_root=site_root,
+        include_mtls=include_mtls,
+        enable_http2_directive=http2_supported,
+    )
     nginx_changed = (not nginx_conf.is_file()) or (nginx_conf.read_text(encoding="utf-8", errors="replace") != nginx_text)
 
     mtls_note = "with mTLS Core API" if include_mtls else "without mTLS block (certs not yet provisioned)"
