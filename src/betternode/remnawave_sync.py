@@ -304,6 +304,29 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
         rules.append({"type": "field", "inboundTag": [inbound_tag], "ip": ["::/0"], "outboundTag": "CLIENT-DIRECT-V6"})
     rules.append({"type": "field", "inboundTag": [inbound_tag], "network": "tcp,udp", "outboundTag": "CLIENT-DIRECT"})
 
+    inbound_settings: dict[str, Any] = {"clients": [], "decryption": "none"}
+    if cfg.node.fqdn:
+        inbound_settings["fallbacks"] = [
+            {"dest": f"{cfg.fallback.listen_host}:{cfg.fallback.fallback_metrics_port}"}
+        ]
+        stream_settings: dict[str, Any] = {
+            "network": "tcp",
+            "security": "tls",
+            "tlsSettings": {
+                "serverName": cfg.node.fqdn,
+                "alpn": ["h2", "http/1.1"],
+                "minVersion": "1.2",
+                "certificates": [
+                    {
+                        "certificateFile": "/var/lib/remnawave/configs/xray/ssl/fullchain.pem",
+                        "keyFile": "/var/lib/remnawave/configs/xray/ssl/privkey.pem",
+                    }
+                ],
+            },
+        }
+    else:
+        stream_settings = {"network": "tcp", "security": "none"}
+
     base_config: dict[str, Any] = {
         "log": {"loglevel": "none"},
         "inbounds": [
@@ -311,8 +334,8 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
                 "tag": inbound_tag,
                 "port": 443,
                 "protocol": "vless",
-                "settings": {"clients": [], "decryption": "none"},
-                "streamSettings": {"network": "tcp", "security": "none"},
+                "settings": inbound_settings,
+                "streamSettings": stream_settings,
                 "sniffing": {"enabled": True, "destOverride": ["http", "tls", "quic"]},
             }
         ],

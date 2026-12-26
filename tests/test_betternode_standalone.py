@@ -153,6 +153,15 @@ class TestBetterNodeStandalone(unittest.TestCase):
         )
         exported = export_standalone_profile(cfg, self.state)
         self.assertEqual(validate_xray_routing(exported), [])
+        # When FQDN is set, inbound MUST configure real TLS + certificates + nginx fallback
+        inb = exported["inbounds"][0]
+        self.assertEqual(inb["streamSettings"]["security"], "tls")
+        self.assertEqual(inb["streamSettings"]["tlsSettings"]["serverName"], "de1.example.com")
+        self.assertEqual(
+            inb["streamSettings"]["tlsSettings"]["certificates"][0]["certificateFile"],
+            "/var/lib/remnawave/configs/xray/ssl/fullchain.pem",
+        )
+        self.assertTrue(inb["settings"]["fallbacks"])
         # General DIRECT outbound must use egress IP, NEVER ingress IP
         client_direct = next(ob for ob in exported["outbounds"] if ob["tag"] == "CLIENT-DIRECT")
         self.assertEqual(client_direct["sendThrough"], "198.51.100.10")
