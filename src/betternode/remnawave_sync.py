@@ -307,17 +307,26 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
     inbound_settings: dict[str, Any] = {"clients": [], "decryption": "none"}
     if cfg.node.fqdn:
         inbound_settings["fallbacks"] = [
-            {"dest": f"{cfg.fallback.listen_host}:{cfg.fallback.fallback_metrics_port}"}
+            {"alpn": "h2", "dest": "/run/betternode-fallback/nginx-h2.sock", "xver": 2},
+            {"dest": "/run/betternode-fallback/nginx.sock", "xver": 2},
         ]
         stream_settings: dict[str, Any] = {
-            "network": "tcp",
+            "network": "raw",
             "security": "tls",
+            "rawSettings": {
+                "header": {"type": "none"},
+                "acceptProxyProtocol": False,
+            },
             "tlsSettings": {
                 "serverName": cfg.node.fqdn,
-                "alpn": ["http/1.1"],
-                "minVersion": "1.2",
+                "alpn": ["h2", "http/1.1"],
+                "minVersion": "1.3",
+                "maxVersion": "1.3",
+                "rejectUnknownSni": False,
                 "certificates": [
                     {
+                        "usage": "encipherment",
+                        "oneTimeLoading": False,
                         "certificateFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/fullchain.pem",
                         "keyFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/privkey.pem",
                     }
@@ -325,7 +334,7 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
             },
         }
     else:
-        stream_settings = {"network": "tcp", "security": "none"}
+        stream_settings = {"network": "raw", "security": "none"}
 
     base_config: dict[str, Any] = {
         "log": {"loglevel": "none"},

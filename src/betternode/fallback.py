@@ -417,11 +417,29 @@ def render_nginx_config(
             "    }",
             "}",
             "",
-            f"# Dedicated Xray fallback listener ({fb_host}:{fb_metrics_port}) for clean fallback telemetry",
+            "# Xray fallback Unix socket listeners (HTTP/1.1 + HTTP/2 with PROXY protocol v2)",
             "server {",
-            f"    listen {fb_host}:{fb_metrics_port};",
+            "    listen unix:/run/betternode-fallback/nginx.sock proxy_protocol;",
             "    server_name _;",
             "    server_tokens off;",
+            "    set_real_ip_from unix:;",
+            "    real_ip_header proxy_protocol;",
+            f"    root {site_root};",
+            "    index index.html;",
+            "    error_page 404 /404.html;",
+            f"    access_log {FALLBACK_METRICS_LOG} fs_fallback_metric;",
+            "    location / {",
+            "        try_files $uri $uri/ =404;",
+            "    }",
+            "}",
+            "",
+            "server {",
+            "    listen unix:/run/betternode-fallback/nginx-h2.sock proxy_protocol;",
+            "    http2 on;",
+            "    server_name _;",
+            "    server_tokens off;",
+            "    set_real_ip_from unix:;",
+            "    real_ip_header proxy_protocol;",
             f"    root {site_root};",
             "    index index.html;",
             "    error_page 404 /404.html;",
@@ -519,6 +537,12 @@ def apply_fallback_and_nginx(
 
     if nginx_changed:
         Path("/var/www/acme").mkdir(parents=True, exist_ok=True)
+        Path("/run/betternode-fallback").mkdir(parents=True, exist_ok=True)
+        atomic_write_text(
+            Path("/etc/tmpfiles.d/betternode-fallback.conf"),
+            "d /run/betternode-fallback 0755 root root -\n",
+            mode=0o644,
+        )
         prev = nginx_conf.read_text(encoding="utf-8", errors="replace") if nginx_conf.is_file() else None
         atomic_write_text(nginx_conf, nginx_text, mode=0o644)
         try:
