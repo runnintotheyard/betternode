@@ -1,0 +1,6 @@
+#!/bin/sh
+set -eu
+PYTHON_BIN=$(head -n 1 /usr/local/bin/betternode | cut -c3-)
+case "$PYTHON_BIN" in /usr/bin/python3*|/usr/local/bin/python3*) ;; *) exit 1 ;; esac
+export PYTHONPATH=/opt/betternode
+exec "$PYTHON_BIN" -P -m betternode.youtube_reload "$@"

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "betternode"
+version = "1.6.18"
+description = "BetterNode 1.6.18 Stable — Node Reliability, Operator Clarity & Core Readiness (Main)"
+readme = "README-1.6.18.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.scripts]
+betternode = "betternode.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+betternode = ["templates/fallback/**/*"]

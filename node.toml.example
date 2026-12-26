@@ -1,0 +1,103 @@
+# BetterNode 1.6.18 Stable — Reference Node Configuration
+# Copy to /etc/betternode/node.toml, edit, and run 'betternode apply --plan'.
+schema_version = 1
+
+[node]
+id = "pl-1"
+fqdn = "pl1.example.com"
+country = "PL"
+environment = "production"
+
+[ssh]
+# Supports safe 2-step port migration (opens new port, verifies SSH banner, then closes 22)
+port = 22220
+authorized_keys = [
+  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g operator@example",
+]
+disable_password_auth = true
+# Keeps local root password intact so provider VNC/serial console always works for recovery
+preserve_root_console_password = true
+allow_v4 = []
+allow_v6 = []
+
+[kernel]
+# "xanmod" (recommended, full x86-64-v2/v3 CPU check) or "default"
+profile = "xanmod"
+xanmod_flavor = "auto"
+auto_reboot = false
+
+[network]
+interface = "auto"
+
+[network.fwmarks]
+general = 1296454481   # 0x4d465351
+ai = 1296454482        # 0x4d465352
+spotify = 1296454483   # 0x4d465353
+
+[network.ipv6]
+# IPv4-only egress by default; ready to flip to "probe_only" or "enabled" later
+ingress = "disabled"
+egress = "disabled"
+transfer_probe_url = ""
+reason = "ipv4_only_default"
+
+[[network.addresses]]
+id = "public-a"
+ip = "198.51.100.74"
+roles = ["ingress", "ai-egress"]
+
+[[network.addresses]]
+id = "public-b"
+ip = "198.51.100.78"
+roles = ["general-egress"]
+
+[firewall]
+panel_port = 2222
+panel_allow_v4 = ["203.0.113.10"]
+panel_allow_v6 = []
+core_api_port = 9443
+core_allow_v4 = ["203.0.113.10"]
+core_allow_v6 = []
+synproxy = false
+docker_forward_guard = true
+scanners_block_v4 = []
+scanners_block_v6 = []
+
+[fallback]
+# Pool: auto | nordic_arch | baltic_logistics | csv_toolkit_docs | studio_lens | craft_press
+template = "auto"
+site_title = ""
+listen_host = "127.0.0.1"
+listen_port = 18080
+fallback_metrics_port = 18081
+acme_method = "http01"
+acme_email = "ops@example.com"
+
+[remnanode]
+image = "ghcr.io/remnawave/node:latest"
+node_port = 2222
+compose_dir = "/opt/remnanode"
+secret_key_file = "/opt/remnanode/.env"
+auto_update = true
+prefetch_time = "02:45"
+update_time = "03:00"
+timezone = "Europe/Moscow"
+health_timeout_sec = 30
+rollback_on_failure = true
+
+[telemetry]
+xray_api_addr = "127.0.0.1:61000"
+poll_interval_sec = 30
+real_user_bytes_threshold = 65536
+probe_bytes_ceiling = 16384
+long_session_min_sec = 10
+vnstat_enabled = true
+beszel_enabled = false
+beszel_hub_url = ""
+
+[agent]
+enabled = true
+socket_path = "/run/betternode/agent.sock"
+mtls_ca_cert = "/etc/betternode/mtls/ca.crt"
+mtls_server_cert = "/etc/betternode/mtls/node.crt"
+mtls_server_key = "/etc/betternode/mtls/node.key"
