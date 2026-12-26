@@ -33,6 +33,7 @@ from betternode.config import (
     parse_config_dict,
 )
 from betternode.doctor import format_doctor_human, repair_node, run_doctor
+from betternode.ech import load_ech_keypair
 from betternode.network import reconcile_ipv4_topology
 from betternode.preflight import (
     check_domain_dns,
@@ -43,6 +44,7 @@ from betternode.reddit_routing import reconcile_reddit_routing
 from betternode.remnawave_sync import (
     REQUIRED_AUTOPILOT_SCOPES,
     RemnawavePanelClient,
+    cloudflare_resolve_zone_id,
     cloudflare_upsert_dns,
     export_standalone_profile,
     find_existing_node,
@@ -224,6 +226,8 @@ def run_interactive_wizard(
     )
     domain_choice = _ask("Выбор [1/2/3]", "1")
     fqdn = ""
+    cf_token = ""
+    cf_zone = ""
     ingress_v4_ip = next((a.ip for a in addresses if a.family == 4 and "ingress" in a.roles), pf.public_v4 or None)
     ingress_v6_ip = pf.nic_v6s[0] if (pf.ipv6_egress_ok and pf.nic_v6s) else None
 
@@ -242,9 +246,19 @@ def run_interactive_wizard(
                 for w in dns_res.warnings:
                     print(f"  {YELLOW}⚠ {w}{RESET}")
     elif domain_choice == "2":
-        cf_token = _ask("Cloudflare API Token (Zone:DNS:Edit)", secret=True)
-        cf_zone = _ask("Cloudflare Zone ID")
-        fqdn = _ask("Полный домен для создания (например de1.example.com)").lower()
+        import secrets
+
+        cf_token = _ask("Cloudflare API Token (Zone:Read + DNS:Edit)", secret=True)
+        base_domain = _ask("Базовый домен в Cloudflare (например example.com)").lower().strip(".")
+        if cf_token and base_domain:
+            try:
+                cf_zone = cloudflare_resolve_zone_id(cf_token, base_domain)
+                print(f"  {GREEN}✓ Zone ID найден автоматически: {cf_zone}{RESET}")
+            except Exception as exc:
+                print(f"  {YELLOW}⚠ Не удалось определить Zone ID автоматически ({exc}){RESET}")
+                cf_zone = _ask("Введите Cloudflare Zone ID вручную")
+        default_fqdn = f"{secrets.token_hex(4)}.{base_domain}" if base_domain else ""
+        fqdn = _ask("Домен ноды (Enter = случайный {hex8})", default_fqdn).lower()
         if cf_token and cf_zone and fqdn:
             try:
                 cf_res = cloudflare_upsert_dns(
@@ -364,18 +378,34 @@ def run_interactive_wizard(
     print(f"\n{CYAN}[Apply]{RESET} Применение конфигурации (Docker, TLS, ECH, WARP, RemnaNode)...")
     res = apply_config(cfg, cmd_runner, state, plan_only=False)
 
+    if res.ok and cf_token and cf_zone and fqdn:
+        ech = load_ech_keypair(fqdn)
+        if ech is not None:
+            try:
+                cloudflare_upsert_dns(cf_token, cf_zone, fqdn, ech_config_list=ech.config_list)
+                print(f"  {GREEN}✓ Cloudflare HTTPS (ECH) DNS-запись опубликована для {fqdn}{RESET}")
+            except Exception as exc:
+                print(f"  {YELLOW}⚠ Не удалось опубликовать HTTPS (ECH) в Cloudflare: {exc}{RESET}")
+
     if res.ok and panel_client is not None:
         print(f"\n{CYAN}[Remnawave]{RESET} Регистрация ноды и канонического профиля (с ECH + finalmask)...")
         prov = provision_or_adopt_node(cfg, state, node_name=node_name, adopt=adopt_existing, client=panel_client)
         print(f"  {GREEN}✓ Готово ({prov['mode']}): node={prov['node_uuid']} profile={prov['profile_uuid']}{RESET}")
 
     if res.ok:
+        ech_pair = load_ech_keypair(fqdn) if fqdn else None
+        ech_line = (
+            "ECH     : ключи сгенерированы и добавлены в профиль ✓"
+            if ech_pair
+            else "ECH     : выключен (нет домена)"
+        )
         _box(
             "✓ Нода готова!",
             [
                 f"Нода    : {node_name} ({cfg.node.id})",
                 f"Сеть    : {v4_summary}",
                 f"Домен   : {fqdn or 'без домена'}",
+                ech_line,
                 "",
                 "Что осталось в браузере (1 шаг):",
                 "  → Откройте Remnawave → Hosts / Squads и выдайте inbound пользователям.",

@@ -670,6 +670,24 @@ def render_sync_profile_systemd_units(cfg: NodeConfig) -> dict[str, str]:
     }
 
 
+def cloudflare_resolve_zone_id(cf_token: str, base_domain: str) -> str:
+    """Resolve Cloudflare Zone ID automatically by base domain name (requires Zone:Read)."""
+    clean = base_domain.strip().lower().rstrip(".")
+    req = urllib.request.Request(
+        f"https://api.cloudflare.com/client/v4/zones?name={clean}",
+        headers={
+            "Authorization": f"Bearer {cf_token.strip()}",
+            "Accept": "application/json",
+        },
+        method="GET",
+    )
+    with urllib.request.urlopen(req, timeout=15) as resp:
+        out = json.loads(resp.read().decode("utf-8"))
+    if not out.get("success") or not out.get("result"):
+        raise BetterNodeError(f"Cloudflare zone not found for {clean!r} (check Zone:Read permission or enter Zone ID)")
+    return str(out["result"][0]["id"])
+
+
 def cloudflare_upsert_dns(
     cf_token: str,
     zone_id: str,

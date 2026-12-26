@@ -34,6 +34,12 @@ rm -rf /tmp/betternode && git clone https://github.com/runnintotheyard/betternod
 Токен хранится отдельно в `/etc/betternode/remnawave.token` (`0600`) и никогда не попадает в историю ревизий.  
 Если не хотите подключать API — просто пропустите шаг в мастере и выгрузите JSON вручную: `betternode export-profile --output profile.json`.
 
+### Cloudflare DNS (опционально)
+
+Если выберете в мастере авто-создание домена `{hex8}.yourdomain.com` через Cloudflare (включая `A`, `AAAA` и `HTTPS` запись для ECH), создайте в Cloudflare токен с правами:
+- `Zone → Zone → Read` *(для автопоиска Zone ID)*
+- `Zone → DNS → Edit`
+
 ## Основные команды
 
 | Команда | Назначение |
