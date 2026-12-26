@@ -159,7 +159,7 @@ class TestBetterNodeStandalone(unittest.TestCase):
         self.assertEqual(inb["streamSettings"]["tlsSettings"]["serverName"], "de1.example.com")
         self.assertEqual(
             inb["streamSettings"]["tlsSettings"]["certificates"][0]["certificateFile"],
-            "/var/lib/remnawave/configs/xray/ssl/fullchain.pem",
+            "/var/lib/remnawave/configs/xray/ssl/de1.example.com/fullchain.pem",
         )
         self.assertTrue(inb["settings"]["fallbacks"])
         # General DIRECT outbound must use egress IP, NEVER ingress IP

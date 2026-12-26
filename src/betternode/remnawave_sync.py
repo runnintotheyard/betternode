@@ -318,8 +318,8 @@ def export_standalone_profile(cfg: NodeConfig, state: StateStore) -> dict[str, A
                 "minVersion": "1.2",
                 "certificates": [
                     {
-                        "certificateFile": "/var/lib/remnawave/configs/xray/ssl/fullchain.pem",
-                        "keyFile": "/var/lib/remnawave/configs/xray/ssl/privkey.pem",
+                        "certificateFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/fullchain.pem",
+                        "keyFile": f"/var/lib/remnawave/configs/xray/ssl/{cfg.node.fqdn}/privkey.pem",
                     }
                 ],
             },
